@@ -2,7 +2,11 @@
 
 <img src="docs/screenshots/logo.svg" alt="RULStream Logo" width="88" />
 
+<<<<<<< HEAD
 # ◈ RULStream ◈
+=======
+# RULStream
+>>>>>>> 78fff70757a76487aab454d517cd563091e7dde9
 
 **Real-Time IoT Predictive Maintenance Engine for NASA C-MAPSS FD001**
 
