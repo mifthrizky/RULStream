@@ -2,11 +2,7 @@
 
 <img src="docs/screenshots/logo.svg" alt="RULStream Logo" width="88" />
 
-<<<<<<< HEAD
-# ◈ RULStream ◈
-=======
 # RULStream
->>>>>>> 78fff70757a76487aab454d517cd563091e7dde9
 
 **Real-Time IoT Predictive Maintenance Engine for NASA C-MAPSS FD001**
 
@@ -112,20 +108,11 @@ Training (`ml/`) and production inference (`services/inference/`) share one inte
 - **Turn raw RUL numbers into maintenance steps:** Translates live remaining-life scores and degradation slopes into clear inspection guidance, lifecycle progress indicators, and sensor drift charts.
 - **Demonstrate leak-free ML-to-production parity:** Splits the 100 training engines 80/20 by `unit_id` (seed `42`), keeps `test_FD001.txt` locked until single-shot evaluation, and verifies ONNX parity within `0.01` cycles.
 
-### System Flow
+### System Architecture
 
-```mermaid
-flowchart LR
-  Sim["FD001 Simulator<br/>(MQTT Producer)"] -->|"rulstream/telemetry/{unit_id}<br/>QoS 1"| Mosq["Eclipse Mosquitto 2.0<br/>(:1883)"]
-  Mosq --> Ing["Ingestion Service<br/>(Pydantic v2 + Batch 50)"]
-  Mosq --> Inf["ONNX Inference Worker<br/>(30-Cycle Rolling Window)"]
-  Ing -->|"sensor_reading<br/>ingest_rejected"| Influx["InfluxDB 2.7<br/>(:8086)"]
-  Inf -->|"rul_prediction"| Influx
-  Inf -->|"engine, model_version<br/>non-flapping alert upsert"| PG["PostgreSQL 16<br/>(:5434)"]
-  Influx --> API["FastAPI Read-Only API<br/>(REST + 1s SSE / :8000)"]
-  PG --> API
-  API -->|"/api/* & /api/stream<br/>proxy_buffering off"| Nginx["Nginx 1.27 + React 19<br/>(:8080)"]
-```
+<div align="center">
+  <img src="docs/screenshots/architecture.png" alt="RULStream end-to-end streaming and offline ML architecture" width="100%" />
+</div>
 
 ### Routes & Read-Only API Surface
 
@@ -247,7 +234,7 @@ npm run build
 RULStream/
 ├── artifacts/              # Frozen model.onnx, preprocess.json, and metrics.json
 ├── data/                   # Dataset download instructions (data/raw/ is gitignored)
-├── docs/screenshots/       # Brand logo SVG, 60s preview GIF, and 6 HD dashboard screenshots
+├── docs/screenshots/       # Brand logo SVG, architecture diagram, 60s preview GIF, and 6 HD screenshots
 ├── frontend/               # React 19 + TypeScript 6 + Vite 8 + Recharts + Vitest
 ├── infra/
 │   ├── docker/             # Lean runtime python.Dockerfile and multi-stage frontend.Dockerfile
