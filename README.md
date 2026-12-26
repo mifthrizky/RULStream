@@ -2,27 +2,28 @@
 
 <img src="docs/screenshots/logo.svg" alt="RULStream Logo" width="88" />
 
-# ✦ RULStream ✦
+# ◈ RULStream ◈
 
 **Real-Time IoT Predictive Maintenance Engine for NASA C-MAPSS FD001**
 
 Stream turbofan telemetry over MQTT, predict Remaining Useful Life with ONNX Runtime, and surface non-flapping maintenance alerts over SSE.
 
 <p>
-  <img src="https://img.shields.io/badge/Python-3.12-072427?style=flat-square&logo=python&logoColor=5eead4" alt="Python 3.12" />
-  <img src="https://img.shields.io/badge/FastAPI-0.168-072427?style=flat-square&logo=fastapi&logoColor=5eead4" alt="FastAPI 0.168" />
-  <img src="https://img.shields.io/badge/ONNX_Runtime-1.32-072427?style=flat-square&logo=onnx&logoColor=5eead4" alt="ONNX Runtime 1.32" />
-  <img src="https://img.shields.io/badge/XGBoost-3.5-072427?style=flat-square&color=0d353a" alt="XGBoost 3.5" />
-  <img src="https://img.shields.io/badge/React-19.3-072427?style=flat-square&logo=react&logoColor=5eead4" alt="React 19.3" />
-  <img src="https://img.shields.io/badge/TypeScript-6.0-072427?style=flat-square&logo=typescript&logoColor=5eead4" alt="TypeScript 6.0" />
-  <img src="https://img.shields.io/badge/Docker_Compose-9_Services-072427?style=flat-square&logo=docker&logoColor=5eead4" alt="Docker Compose 9 Services" />
-  <a href="https://invideo.io/@miftahrizky/rulstream-60s-product-demo/notebook/seq-5.1"><img src="https://img.shields.io/badge/Demo_Video-60s_1080p-0f766e?style=flat-square&logo=youtube&logoColor=ffffff" alt="Watch 60s Demo Video" /></a>
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=FFD43B" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/FastAPI-0.168-009688?style=flat-square&logo=fastapi&logoColor=ffffff" alt="FastAPI 0.168" />
+  <img src="https://img.shields.io/badge/ONNX_Runtime-1.32-6D28D9?style=flat-square&logo=onnx&logoColor=ffffff" alt="ONNX Runtime 1.32" />
+  <img src="https://img.shields.io/badge/XGBoost-3.5-EA580C?style=flat-square" alt="XGBoost 3.5" />
+  <img src="https://img.shields.io/badge/React-19.3-0284C7?style=flat-square&logo=react&logoColor=61DAFB" alt="React 19.3" />
+  <img src="https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript&logoColor=ffffff" alt="TypeScript 6.0" />
+  <img src="https://img.shields.io/badge/Docker_Compose-9_Services-1D63ED?style=flat-square&logo=docker&logoColor=ffffff" alt="Docker Compose 9 Services" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="MIT License" /></a>
+  <a href="https://youtu.be/knYAI2j3bPg?si=SiznB4aaLrcgGPJd"><img src="https://img.shields.io/badge/Demo_Video-60s_1080p-DC2626?style=flat-square&logo=youtube&logoColor=ffffff" alt="Watch 60s Demo Video" /></a>
 </p>
 
 <p>
   <a href="#overview">Overview</a> ·
-  <a href="#purpose">Purpose</a> ·
   <a href="#screenshots">Screenshots</a> ·
+  <a href="#purpose">Purpose</a> ·
   <a href="#tech-stack">Tech Stack</a> ·
   <a href="#getting-started">Setup</a> ·
   <a href="#license">License</a>
@@ -44,65 +45,6 @@ Training (`ml/`) and production inference (`services/inference/`) share one inte
 
 ---
 
-<a id="purpose"></a>
-## ◈ What Is It Used For?
-
-- **Catch degradation before unplanned downtime:** Tracks 14 active turbofan pressure, speed, and temperature channels across every engine cycle and flags units crossing `WARNING` (`RUL <= 50`) and `CRITICAL` (`RUL <= 20`) thresholds.
-- **Eliminate alert fatigue:** PostgreSQL enforces a unique constraint on `(run_id, unit_id)` with non-flapping escalation, keeping one incident record per unit instead of flooding operators on every cycle.
-- **Turn raw RUL numbers into maintenance steps:** Translates live remaining-life scores and degradation slopes into clear inspection guidance, lifecycle progress indicators, and sensor drift charts.
-- **Demonstrate leak-free ML-to-production parity:** Splits the 100 training engines 80/20 by `unit_id` (seed `42`), keeps `test_FD001.txt` locked until single-shot evaluation, and verifies ONNX parity within `0.01` cycles.
-
-### System Flow
-
-```text
-FD001 Simulator (MQTT QoS 1)
-  │
-  ▼  topic: rulstream/telemetry/{unit_id}
-Eclipse Mosquitto 2.0 (:1883)
-  ├──▸ Ingestion Service (Pydantic v2 + batch 50) ──▸ InfluxDB 2.7 (:8086)
-  │                                                     ├─ sensor_reading
-  │                                                     └─ ingest_rejected
-  │
-  └──▸ ONNX Inference Worker (30-cycle window)
-         ├──▸ InfluxDB 2.7 (:8086) ──▸ rul_prediction
-         └──▸ PostgreSQL 16 (:5434) ──▸ engine, model_version, alert (non-flapping upsert)
-                                          │
-                                          ▼
-FastAPI Read-Only API (:8000) ──▸ REST (/api/*) + 1s SSE (/api/stream)
-  │
-  ▼  proxy_buffering off
-Nginx 1.27 + React 19 Dashboard (:8080)
-```
-
-### Routes & Read-Only API Surface
-
-| Layer | Route / Endpoint | Purpose |
-| :--- | :--- | :--- |
-| **Web UI** | `/` | About Project overview, animated C-MAPSS turbofan cutaway, 7-stage pipeline diagram, and model benchmarks. |
-| **Web UI** | `/ringkasan` | Live Fleet Overview, most-urgent Hero KPI, System Health SLA panel, unit status table, alerts, and Notification Center. |
-| **Web UI** | `/units/:unitId` | Unit Detail with actionable Maintenance Guidance card, RUL trend curve, and 14 selectable sensor drift charts. |
-| **REST API** | `GET /health` | Checks PostgreSQL and InfluxDB connectivity (`200` ok, `503` degraded). |
-| **REST API** | `GET /api/runs`, `GET /api/units` | Lists replay sessions (`run_id`) and latest per-unit cycle, status (`WARMING_UP`, `NORMAL`, `WARNING`, `CRITICAL`), and predicted RUL. |
-| **REST API** | `GET /api/units/{unit_id}/readings`, `.../predictions` | Historical sensor readings (`limit` up to `1000`) and RUL prediction curves (`404` on unknown unit). |
-| **REST API** | `GET /api/alerts`, `GET /api/stats`, `GET /api/models` | Filtered PostgreSQL alert records, live latency/rejection stats, and registered ONNX model metadata. |
-| **REST API** | `GET /api/engines`, `GET /api/engines/{unit_id}/history` | Combined engine metadata and historical telemetry, predictions, and alerts. |
-| **Streaming** | `GET /api/stream?run_id=` | Server-Sent Events (`text/event-stream`) emitting `unit_update`, `prediction`, `alert`, and `: keepalive`. |
-
-### Measured Benchmarks
-
-Evaluated on the locked 100-unit `test_FD001.txt` + `RUL_FD001.txt` test set (piecewise RUL cap `125`, target RMSE `<= 20`) and a 10-unit parallel Docker Compose replay (`units=[1,2,3,20,24,31,34,42,81,82]` at `25 ms/tick` with 2 injected malformed payloads):
-
-| Benchmark | Measured Result | Target |
-| :--- | :---: | :---: |
-| **XGBoost ONNX (Production)** Test RMSE / NASA Score | **12.24** / **221.40** | `<= 20.0` RMSE |
-| **1D-CNN PyTorch (Challenger)** Test RMSE / NASA Score | 19.58 / 1,377.02 | Baseline comparison |
-| **Telemetry & Prediction Delivery** (10 parallel units) | **1,506 / 1,506** readings, **1,216 / 1,216** predictions | 0 dropped |
-| **Malformed Payload Isolation** | **2 / 2** written to `ingest_rejected` | Logged without crash |
-| **ONNX Inference / End-to-End Latency (`p95`)** | **0.147 ms** / **38.53 ms** | `< 10 ms` / `< 3,000 ms` |
-| **PostgreSQL Alert Integrity** | **8 rows** (6 Critical, 2 Warning), **0 duplicates** | 1 row per `(run_id, unit_id)` |
-
----
-
 <a id="screenshots"></a>
 ## ◈ Screenshots
 
@@ -112,7 +54,7 @@ Evaluated on the locked 100-unit `test_FD001.txt` + `RUL_FD001.txt` test set (pi
 
 <p>
   <sub><b>Live 60-second walkthrough:</b> warm-up gate, turbofan cutaway, live WARNING and CRITICAL escalation toasts, Notification Center, Unit 34 maintenance steps, and verified benchmarks.</sub><br />
-  <a href="https://invideo.io/@miftahrizky/rulstream-60s-product-demo/notebook/seq-5.1"><b>▸ Watch the full 60-second 1080p demo with English narration</b></a>
+  <a href="https://youtu.be/knYAI2j3bPg?si=SiznB4aaLrcgGPJd"><b>▸ Watch the full 60-second 1080p demo with English narration</b></a>
 </p>
 
 </div>
@@ -155,6 +97,58 @@ Evaluated on the locked 100-unit `test_FD001.txt` + `RUL_FD001.txt` test set (pi
     </td>
   </tr>
 </table>
+
+---
+
+<a id="purpose"></a>
+## ◈ What Is It Used For?
+
+- **Catch degradation before unplanned downtime:** Tracks 14 active turbofan pressure, speed, and temperature channels across every engine cycle and flags units crossing `WARNING` (`RUL <= 50`) and `CRITICAL` (`RUL <= 20`) thresholds.
+- **Eliminate alert fatigue:** PostgreSQL enforces a unique constraint on `(run_id, unit_id)` with non-flapping escalation, keeping one incident record per unit instead of flooding operators on every cycle.
+- **Turn raw RUL numbers into maintenance steps:** Translates live remaining-life scores and degradation slopes into clear inspection guidance, lifecycle progress indicators, and sensor drift charts.
+- **Demonstrate leak-free ML-to-production parity:** Splits the 100 training engines 80/20 by `unit_id` (seed `42`), keeps `test_FD001.txt` locked until single-shot evaluation, and verifies ONNX parity within `0.01` cycles.
+
+### System Flow
+
+```mermaid
+flowchart LR
+  Sim["FD001 Simulator<br/>(MQTT Producer)"] -->|"rulstream/telemetry/{unit_id}<br/>QoS 1"| Mosq["Eclipse Mosquitto 2.0<br/>(:1883)"]
+  Mosq --> Ing["Ingestion Service<br/>(Pydantic v2 + Batch 50)"]
+  Mosq --> Inf["ONNX Inference Worker<br/>(30-Cycle Rolling Window)"]
+  Ing -->|"sensor_reading<br/>ingest_rejected"| Influx["InfluxDB 2.7<br/>(:8086)"]
+  Inf -->|"rul_prediction"| Influx
+  Inf -->|"engine, model_version<br/>non-flapping alert upsert"| PG["PostgreSQL 16<br/>(:5434)"]
+  Influx --> API["FastAPI Read-Only API<br/>(REST + 1s SSE / :8000)"]
+  PG --> API
+  API -->|"/api/* & /api/stream<br/>proxy_buffering off"| Nginx["Nginx 1.27 + React 19<br/>(:8080)"]
+```
+
+### Routes & Read-Only API Surface
+
+| Layer | Route / Endpoint | Purpose |
+| :--- | :--- | :--- |
+| **Web UI** | `/` | About Project overview, animated C-MAPSS turbofan cutaway, 7-stage pipeline diagram, and model benchmarks. |
+| **Web UI** | `/ringkasan` | Live Fleet Overview, most-urgent Hero KPI, System Health SLA panel, unit status table, alerts, and Notification Center. |
+| **Web UI** | `/units/:unitId` | Unit Detail with actionable Maintenance Guidance card, RUL trend curve, and 14 selectable sensor drift charts. |
+| **REST API** | `GET /health` | Checks PostgreSQL and InfluxDB connectivity (`200` ok, `503` degraded). |
+| **REST API** | `GET /api/runs`, `GET /api/units` | Lists replay sessions (`run_id`) and latest per-unit cycle, status (`WARMING_UP`, `NORMAL`, `WARNING`, `CRITICAL`), and predicted RUL. |
+| **REST API** | `GET /api/units/{unit_id}/readings`, `.../predictions` | Historical sensor readings (`limit` up to `1000`) and RUL prediction curves (`404` on unknown unit). |
+| **REST API** | `GET /api/alerts`, `GET /api/stats`, `GET /api/models` | Filtered PostgreSQL alert records, live latency/rejection stats, and registered ONNX model metadata. |
+| **REST API** | `GET /api/engines`, `GET /api/engines/{unit_id}/history` | Combined engine metadata and historical telemetry, predictions, and alerts. |
+| **Streaming** | `GET /api/stream?run_id=` | Server-Sent Events (`text/event-stream`) emitting `unit_update`, `prediction`, `alert`, and `: keepalive`. |
+
+### Measured Benchmarks
+
+Evaluated on the locked 100-unit `test_FD001.txt` + `RUL_FD001.txt` test set (piecewise RUL cap `125`, target RMSE `<= 20`) and a 10-unit parallel Docker Compose replay (`units=[1,2,3,20,24,31,34,42,81,82]` at `25 ms/tick` with 2 injected malformed payloads):
+
+| Benchmark | Measured Result | Target |
+| :--- | :---: | :---: |
+| **XGBoost ONNX (Production)** Test RMSE / NASA Score | **12.24** / **221.40** | `<= 20.0` RMSE |
+| **1D-CNN PyTorch (Challenger)** Test RMSE / NASA Score | 19.58 / 1,377.02 | Baseline comparison |
+| **Telemetry & Prediction Delivery** (10 parallel units) | **1,506 / 1,506** readings, **1,216 / 1,216** predictions | 0 dropped |
+| **Malformed Payload Isolation** | **2 / 2** written to `ingest_rejected` | Logged without crash |
+| **ONNX Inference / End-to-End Latency (`p95`)** | **0.147 ms** / **38.53 ms** | `< 10 ms` / `< 3,000 ms` |
+| **PostgreSQL Alert Integrity** | **8 rows** (6 Critical, 2 Warning), **0 duplicates** | 1 row per `(run_id, unit_id)` |
 
 ---
 
@@ -295,4 +289,4 @@ python ml/finalize_model.py
 
 - **Author:** [Miftah Rizky (`@mifthrizky`)](https://github.com/mifthrizky)
 - **Dataset:** NASA Ames Prognostics Center of Excellence (C-MAPSS Turbofan Engine Degradation Simulation Data Set, `FD001`).
-- **License:** No `LICENSE` file is currently included in this repository (all rights reserved until a license is added).
+- **License:** Distributed under the [MIT License](LICENSE).
