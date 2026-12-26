@@ -23,6 +23,8 @@ class PreprocessConfig:
     std: dict[str, float]
     window_size: int = 30
     rul_cap: int = 125
+    model_type: str = "xgboost"
+    input_dim: int | None = None
 
     def __post_init__(self) -> None:
         if self.window_size < 2:
@@ -48,6 +50,11 @@ class PreprocessConfig:
             if not math.isfinite(s) or s <= 0.0:
                 raise ValueError(f"std for sensor {sensor} must be finite and > 0, got {s!r}")
 
+        if self.input_dim is None:
+            object.__setattr__(self, "input_dim", len(self.selected_sensors) * 3)
+        elif self.input_dim <= 0:
+            raise ValueError(f"input_dim must be > 0, got {self.input_dim}")
+
     @property
     def feature_names(self) -> list[str]:
         """Ordered feature names produced by ``build_features``."""
@@ -65,6 +72,8 @@ class PreprocessConfig:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "model_type": str(self.model_type),
+            "input_dim": int(self.input_dim or len(self.selected_sensors) * 3),
             "selected_sensors": list(self.selected_sensors),
             "mean": {s: float(self.mean[s]) for s in self.selected_sensors},
             "std": {s: float(self.std[s]) for s in self.selected_sensors},
@@ -83,6 +92,7 @@ class PreprocessConfig:
         selected_sensors = [str(s) for s in data["selected_sensors"]]
         mean = {str(k): float(v) for k, v in data["mean"].items()}
         std = {str(k): float(v) for k, v in data["std"].items()}
+        raw_input_dim = data.get("input_dim")
 
         return cls(
             selected_sensors=selected_sensors,
@@ -90,6 +100,8 @@ class PreprocessConfig:
             std=std,
             window_size=int(data["window_size"]),
             rul_cap=int(data["rul_cap"]),
+            model_type=str(data.get("model_type", "xgboost")),
+            input_dim=int(raw_input_dim) if raw_input_dim is not None else None,
         )
 
 

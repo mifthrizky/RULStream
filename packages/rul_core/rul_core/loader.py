@@ -57,6 +57,7 @@ def add_piecewise_rul(df: pd.DataFrame, cap: int = 125) -> pd.DataFrame:
         raise ValueError(f"DataFrame missing required columns: {sorted(missing)}")
 
     out = df.copy()
+    # 
     max_cycle = out.groupby("unit_id")["cycle"].transform("max")
     out["rul"] = (max_cycle - out["cycle"]).clip(upper=cap)
     return out
