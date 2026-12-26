@@ -1,0 +1,291 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  color-scheme: light;
+  --background: #f3f4f3;
+  --foreground: #111a1b;
+  --card: #fdfdfc;
+  --card-foreground: #111a1b;
+  --popover: #fdfdfc;
+  --popover-foreground: #111a1b;
+  --muted: #eceeed;
+  --muted-foreground: #5d6869;
+  --accent: #eceeed;
+  --accent-foreground: #111a1b;
+  --border: #e0e4e3;
+  --input: #e0e4e3;
+  --ring: #198591;
+  --primary: #12707a;
+  --primary-foreground: #f1f8f8;
+  --hero: #0a3338;
+  --hero-foreground: #eef7f7;
+
+  --normal: #1d7745;
+  --normal-bg: #e3f3e8;
+  --warning: #945608;
+  --warning-bg: #fdf2e0;
+  --critical: #bf3838;
+  --critical-bg: #fdeceb;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0d1112;
+  --foreground: #e8eeee;
+  --card: #161c1e;
+  --card-foreground: #e8eeee;
+  --popover: #161c1e;
+  --popover-foreground: #e8eeee;
+  --muted: #1f2628;
+  --muted-foreground: #a0abac;
+  --accent: #1f2628;
+  --accent-foreground: #e8eeee;
+  --border: #263032;
+  --input: #263032;
+  --ring: #55b4bc;
+  --primary: #55b4bc;
+  --primary-foreground: #0d1112;
+  --hero: #072427;
+  --hero-foreground: #eef7f7;
+
+  --normal: #63c78d;
+  --normal-bg: rgb(99 199 141 / 0.13);
+  --warning: #e6a54a;
+  --warning-bg: rgb(230 165 74 / 0.13);
+  --critical: #f08080;
+  --critical-bg: rgb(240 128 128 / 0.13);
+}
+
+@theme inline {
+  --font-sans: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-hero: var(--hero);
+  --color-hero-foreground: var(--hero-foreground);
+  --color-normal: var(--normal);
+  --color-normal-bg: var(--normal-bg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-critical: var(--critical);
+  --color-critical-bg: var(--critical-bg);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    overscroll-behavior: none;
+  }
+
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 14.5px;
+    font-weight: 500;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Subtle themed scrollbars across page, sidebar, alert list, and popovers */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(93 104 105 / 0.35) transparent;
+  }
+
+  .dark * {
+    scrollbar-color: rgb(160 171 172 / 0.24) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: rgb(93 104 105 / 0.32);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(93 104 105 / 0.55);
+  }
+
+  .dark ::-webkit-scrollbar-thumb {
+    background-color: rgb(160 171 172 / 0.22);
+  }
+
+  .dark ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(85 180 188 / 0.48);
+  }
+
+  ::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+/* Halden-inspired 18px card with 1px inset border, no drop shadow in dark mode */
+.surface-card {
+  border-radius: 18px;
+  background-color: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgb(17 26 27 / 0.04);
+}
+
+.dark .surface-card {
+  box-shadow: none;
+}
+
+/* Grid-textured petrol hero slab */
+.hero-slab {
+  border-radius: 18px;
+  background-color: var(--hero);
+  color: var(--hero-foreground);
+  border: 1px solid rgb(85 180 188 / 0.22);
+  background-image:
+    radial-gradient(circle at 88% 12%, rgb(85 180 188 / 0.22), transparent 52%),
+    linear-gradient(to right, rgb(238 247 247 / 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(238 247 247 / 0.055) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    28px 28px,
+    28px 28px;
+}
+
+/* Status-change one-shot highlight (200ms per DESIGN.md section 8) */
+@keyframes row-status-flash {
+  0% {
+    background-color: rgb(85 180 188 / 0.16);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.row-status-changed {
+  animation: row-status-flash 200ms ease-out;
+}
+
+@keyframes toast-enter {
+  0% {
+    opacity: 0;
+    transform: translateX(18px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.toast-enter {
+  animation: toast-enter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.toast-countdown {
+  animation-name: toast-countdown;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+
+.svg-flow-line {
+  stroke-dasharray: 6 6;
+  animation: flow-dash 1.8s linear infinite;
+}
+
+.svg-flow-slow {
+  stroke-dasharray: 4 8;
+  animation: flow-dash 2.6s linear infinite;
+}
+
+@keyframes probe-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+
+.svg-probe-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: probe-pulse 1.8s ease-out infinite;
+}
+
+@keyframes flame-flicker {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.svg-flame {
+  animation: flame-flicker 1.2s ease-in-out infinite;
+}
+
+@keyframes modal-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-pop {
+  animation: modal-pop 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
