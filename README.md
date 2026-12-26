@@ -143,7 +143,7 @@ All REST endpoints return a consistent `{ "data": ..., "error": null }` envelope
 RULStream/
 ├── artifacts/              # Frozen model.onnx, preprocess.json, and metrics.json
 ├── data/                   # Dataset instructions (data/raw/ is gitignored)
-├── docs/                   # PRD.md, DESIGN.md, and README demo assets (docs/assets/)
+├── docs/                   # README demo assets (docs/assets/)
 ├── frontend/               # React 19 + TypeScript strict + Vite + Recharts + Vitest
 ├── infra/
 │   ├── docker/             # Lean runtime python.Dockerfile and multi-stage frontend.Dockerfile
