@@ -1,3 +1,20 @@
+x-python-service: &python-service
+  image: rulstream-python:local
+  build:
+    context: .
+    dockerfile: infra/docker/python.Dockerfile
+
+x-python-env: &python-env
+  MQTT_HOST: mosquitto
+  MQTT_PORT: "1883"
+  INFLUXDB_URL: http://influxdb:8086
+  INFLUXDB_ORG: ${INFLUXDB_ORG:-rulstream}
+  INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
+  INFLUXDB_TOKEN: ${INFLUXDB_TOKEN}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rulstream}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rulstream}
+  MODEL_DIR: /app/artifacts
+  SSE_POLL_INTERVAL_S: ${SSE_POLL_INTERVAL_S:-1.0}
+
 services:
   mosquitto:
     image: eclipse-mosquitto:2.0.20
@@ -17,7 +34,7 @@ services:
     image: influxdb:2.7.11
     restart: unless-stopped
     ports:
-      - "8086:8086"
+      - "${INFLUXDB_PORT:-8086}:8086"
     environment:
       DOCKER_INFLUXDB_INIT_MODE: setup
       DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_ADMIN_USER}
@@ -51,6 +68,100 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  migrate:
+    <<: *python-service
+    restart: "no"
+    environment:
+      <<: *python-env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ingestion:
+    <<: *python-service
+    restart: unless-stopped
+    environment:
+      <<: *python-env
+    command: ["python", "services/ingestion/main.py"]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      influxdb:
+        condition: service_healthy
+
+  inference:
+    <<: *python-service
+    restart: unless-stopped
+    environment:
+      <<: *python-env
+    command: ["python", "services/inference/main.py"]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      influxdb:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *python-service
+    restart: unless-stopped
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    environment:
+      <<: *python-env
+      CORS_ORIGINS: "http://localhost:5173,http://localhost:${FRONTEND_PORT:-8080}"
+    command: ["uvicorn", "services.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on:
+      influxdb:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  web:
+    image: rulstream-web:local
+    build:
+      context: .
+      dockerfile: infra/docker/frontend.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  simulator:
+    <<: *python-service
+    restart: "no"
+    environment:
+      <<: *python-env
+    volumes:
+      - ./data/raw:/app/data/raw:ro
+    command:
+      - sh
+      - -c
+      - "sleep 2 && exec python services/simulator/main.py --units ${SIMULATOR_UNITS:-1,2,3,4,5,6,7,8,9,10} --interval-ms ${SIMULATOR_INTERVAL_MS:-1000}"
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      ingestion:
+        condition: service_started
+      inference:
+        condition: service_started
 
 volumes:
   influxdb_data:
