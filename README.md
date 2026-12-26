@@ -6,7 +6,7 @@ RULStream is a real-time predictive maintenance system for turbofan engines usin
 
 ![RULStream live telemetry, alert escalation, and unit detail preview](docs/assets/rulstream-preview.gif)
 
-**[Watch the full 60-second 1080p demo with English narration](https://invideo.io/@miftahrizky/rulstream-60s-product-demo/notebook/seq-5.1)**
+**[Watch the full 60-second 1080p demo video](https://drive.google.com/file/d/1Kr2_io7Oc_gveXav4DJVGxhQ5LOxCkAF/view?usp=sharing)**
 
 The demo walks through the live pipeline end to end:
 
@@ -18,11 +18,11 @@ The demo walks through the live pipeline end to end:
 
 ### Dashboard Screenshots
 
-| About Project and Turbofan Cutaway | Live Fleet Overview and Alert Toasts |
-| :---: | :---: |
+|                      About Project and Turbofan Cutaway                       |                      Live Fleet Overview and Alert Toasts                      |
+| :---------------------------------------------------------------------------: | :----------------------------------------------------------------------------: |
 | ![About Project hero and turbofan sensor cutaway](docs/assets/about-hero.png) | ![Live fleet overview with critical alert toasts](docs/assets/live-alerts.png) |
-| **Unit 34 Maintenance Guidance** | **Sensor Drift Charts** |
-| ![Unit 34 maintenance guidance card](docs/assets/unit-detail.png) | ![Unit 34 sensor drift curves](docs/assets/unit-charts.png) |
+|                       **Unit 34 Maintenance Guidance**                        |                            **Sensor Drift Charts**                             |
+|       ![Unit 34 maintenance guidance card](docs/assets/unit-detail.png)       |          ![Unit 34 sensor drift curves](docs/assets/unit-charts.png)           |
 
 ---
 
@@ -56,25 +56,25 @@ flowchart LR
 
 Evaluated on the official 100-unit `test_FD001.txt` + `RUL_FD001.txt` test set with piecewise RUL capped at `125` cycles. Target: test RMSE `<= 20` cycles.
 
-| Model | Role | Val RMSE (All Windows) | Test RMSE (Cap 125) | Test NASA Score | ONNX CPU p95 (Offline) |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **XGBoost** | **Selected (Production)** | 13.33 | **12.24** | **221.40** | 0.019 ms |
-| 1D-CNN (PyTorch) | Challenger | 19.73 | 19.58 | 1,377.02 | 0.058 ms |
+| Model            | Role                      | Val RMSE (All Windows) | Test RMSE (Cap 125) | Test NASA Score | ONNX CPU p95 (Offline) |
+| :--------------- | :------------------------ | :--------------------: | :-----------------: | :-------------: | :--------------------: |
+| **XGBoost**      | **Selected (Production)** |         13.33          |      **12.24**      |   **221.40**    |        0.019 ms        |
+| 1D-CNN (PyTorch) | Challenger                |         19.73          |        19.58        |    1,377.02     |        0.058 ms        |
 
-*NASA score penalizes late predictions (`d = pred - true > 0`) more heavily than early ones (`exp(d/10) - 1` vs `exp(-d/13) - 1`). Lower is better.*
+_NASA score penalizes late predictions (`d = pred - true > 0`) more heavily than early ones (`exp(d/10) - 1` vs `exp(-d/13) - 1`). Lower is better._
 
 ### 2. Live Streaming Load Test (10 Parallel Units in Docker Compose)
 
 Measured by replaying 10 FD001 engines concurrently (`units=[1, 2, 3, 20, 24, 31, 34, 42, 81, 82]` at `25 ms/tick`, ~140 msg/s sustained) while injecting 2 malformed MQTT payloads (`s_2: null` and missing `s_21`).
 
-| Metric | Measured Result | Target | Status |
-| :--- | :---: | :---: | :---: |
-| `sensor_reading` delivery | **1,506 / 1,506** (0 lost) | 0 lost | Pass |
-| `rul_prediction` delivery | **1,216 / 1,216** (0 lost) | 100% (`cycles - 29`) | Pass |
-| Malformed payload isolation | **2 / 2** logged to `ingest_rejected` | Logged without crash | Pass |
-| ONNX inference latency (`p95`) | **0.147 ms** | `< 10 ms` | Pass |
-| End-to-end latency (`p95`) | **38.53 ms** | `< 3,000 ms` | Pass |
-| PostgreSQL alert integrity | **8 rows** (6 Critical, 2 Warning), **0 duplicates** | 1 row per `(run_id, unit_id)` | Pass |
+| Metric                         |                   Measured Result                    |            Target             | Status |
+| :----------------------------- | :--------------------------------------------------: | :---------------------------: | :----: |
+| `sensor_reading` delivery      |              **1,506 / 1,506** (0 lost)              |            0 lost             |  Pass  |
+| `rul_prediction` delivery      |              **1,216 / 1,216** (0 lost)              |     100% (`cycles - 29`)      |  Pass  |
+| Malformed payload isolation    |        **2 / 2** logged to `ingest_rejected`         |     Logged without crash      |  Pass  |
+| ONNX inference latency (`p95`) |                     **0.147 ms**                     |           `< 10 ms`           |  Pass  |
+| End-to-end latency (`p95`)     |                     **38.53 ms**                     |         `< 3,000 ms`          |  Pass  |
+| PostgreSQL alert integrity     | **8 rows** (6 Critical, 2 Warning), **0 duplicates** | 1 row per `(run_id, unit_id)` |  Pass  |
 
 ---
 
@@ -101,7 +101,6 @@ Measured by replaying 10 FD001 engines concurrently (`units=[1, 2, 3, 20, 24, 31
    ```
 
 3. Open the dashboard in your browser:
-
    - **Web Dashboard (Nginx):** `http://localhost:8080`
    - **FastAPI Health Check:** `http://localhost:8080/health` (or `http://localhost:8000/health`)
    - **InfluxDB UI:** `http://localhost:8086`
@@ -122,18 +121,18 @@ Keep the run selector set to **Latest** in the top bar. The dashboard detects th
 
 All REST endpoints return a consistent `{ "data": ..., "error": null }` envelope (or `{ "data": null, "error": { "code", "message" } }` on `404`, `422`, or `503`).
 
-| Endpoint | Purpose |
-| :--- | :--- |
-| `GET /health` | Checks PostgreSQL and InfluxDB connectivity (`200` ok, `503` degraded). |
-| `GET /api/runs` | Lists replay sessions (`run_id`, `started_at`), newest first. |
-| `GET /api/units?run_id=` | Latest cycle, status (`WARMING_UP`, `NORMAL`, `WARNING`, `CRITICAL`), and `rul_pred` per unit. |
-| `GET /api/units/{unit_id}/readings` | Sensor series filtered by `sensors` and `limit` (default `200`, max `1000`). |
-| `GET /api/units/{unit_id}/predictions` | RUL trend history (`[]` while warming up, `404` for unknown units). |
-| `GET /api/alerts` | PostgreSQL alert rows filtered by `run_id`, `unit_id`, and `level`. |
-| `GET /api/stats?run_id=` | `p95_inference_ms`, `p95_e2e_ms`, and `rejected_last_hour`. |
-| `GET /api/models` | Registered model versions (`name`, `onnx_sha256`, `rmse`, `nasa_score`). |
-| `GET /api/engines`, `GET /api/engines/{unit_id}/history` | Combined engine metadata and historical readings, predictions, and alerts. |
-| `GET /api/stream?run_id=` | SSE stream (`text/event-stream`) emitting `unit_update`, `prediction`, `alert`, and `: keepalive`. |
+| Endpoint                                                 | Purpose                                                                                            |
+| :------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| `GET /health`                                            | Checks PostgreSQL and InfluxDB connectivity (`200` ok, `503` degraded).                            |
+| `GET /api/runs`                                          | Lists replay sessions (`run_id`, `started_at`), newest first.                                      |
+| `GET /api/units?run_id=`                                 | Latest cycle, status (`WARMING_UP`, `NORMAL`, `WARNING`, `CRITICAL`), and `rul_pred` per unit.     |
+| `GET /api/units/{unit_id}/readings`                      | Sensor series filtered by `sensors` and `limit` (default `200`, max `1000`).                       |
+| `GET /api/units/{unit_id}/predictions`                   | RUL trend history (`[]` while warming up, `404` for unknown units).                                |
+| `GET /api/alerts`                                        | PostgreSQL alert rows filtered by `run_id`, `unit_id`, and `level`.                                |
+| `GET /api/stats?run_id=`                                 | `p95_inference_ms`, `p95_e2e_ms`, and `rejected_last_hour`.                                        |
+| `GET /api/models`                                        | Registered model versions (`name`, `onnx_sha256`, `rmse`, `nasa_score`).                           |
+| `GET /api/engines`, `GET /api/engines/{unit_id}/history` | Combined engine metadata and historical readings, predictions, and alerts.                         |
+| `GET /api/stream?run_id=`                                | SSE stream (`text/event-stream`) emitting `unit_update`, `prediction`, `alert`, and `: keepalive`. |
 
 ---
 
