@@ -504,6 +504,240 @@ class TelemetryRepository:
             "alerts": alerts,
         }
 
+    # -- PRD Dashboard queries (runs, units, readings, predictions, stats) --
+
+    def list_runs(self) -> list[dict[str, str]]:
+        flux = (
+            f'from(bucket: "{self._settings.influx_bucket}")'
+            f" |> range(start: -30d)"
+            f' |> filter(fn: (r) => (r._measurement == "sensor_reading" or r._measurement == "rul_prediction")'
+            f' and r._field == "cycle")'
+            f' |> group(columns: ["run_id"])'
+            f" |> first()"
+        )
+        earliest_by_run: dict[str, datetime] = {}
+        for table in self._query_flux(flux):
+            for rec in table.records:
+                run_val = rec.values.get("run_id")
+                rec_time = rec.get_time()
+                if not run_val or rec_time is None:
+                    continue
+                rid = str(run_val)
+                if rec_time.tzinfo is None:
+                    rec_time = rec_time.replace(tzinfo=timezone.utc)
+                prev = earliest_by_run.get(rid)
+                if prev is None or rec_time < prev:
+                    earliest_by_run[rid] = rec_time
+
+        ordered = sorted(earliest_by_run.items(), key=lambda kv: kv[1], reverse=True)
+        return [{"run_id": rid, "started_at": _iso(ts) or ""} for rid, ts in ordered]
+
+    def list_units(self, *, run_id: UUID | None = None) -> list[dict[str, Any]]:
+        resolved_run_id = str(run_id) if run_id is not None else self._resolve_latest_run_id()
+        if resolved_run_id is None:
+            return []
+
+        latest_cycles: dict[int, int] = {}
+        latest_preds: dict[int, tuple[int, float, str]] = {}
+
+        cycle_flux = (
+            f'from(bucket: "{self._settings.influx_bucket}")'
+            f" |> range(start: -30d)"
+            f' |> filter(fn: (r) => r._measurement == "sensor_reading"'
+            f' and r.run_id == "{resolved_run_id}" and r._field == "cycle")'
+            f' |> group(columns: ["unit_id"])'
+            f" |> last()"
+        )
+        for table in self._query_flux(cycle_flux):
+            for rec in table.records:
+                latest_cycles[int(rec.values["unit_id"])] = int(rec.get_value())
+
+        pred_flux = (
+            f'from(bucket: "{self._settings.influx_bucket}")'
+            f" |> range(start: -30d)"
+            f' |> filter(fn: (r) => r._measurement == "rul_prediction"'
+            f' and r.run_id == "{resolved_run_id}")'
+            f' |> pivot(rowKey: ["_time", "run_id", "unit_id", "risk_level", "model_version"],'
+            f' columnKey: ["_field"], valueColumn: "_value")'
+            f' |> group(columns: ["unit_id"])'
+            f' |> sort(columns: ["cycle"], desc: true)'
+            f" |> limit(n: 1)"
+        )
+        for table in self._query_flux(pred_flux):
+            for rec in table.records:
+                uid = int(rec.values["unit_id"])
+                latest_preds[uid] = (
+                    int(rec.values["cycle"]),
+                    float(rec.values["predicted_rul"]),
+                    str(rec.values.get("risk_level", "NORMAL")),
+                )
+
+        unit_ids = sorted(set(latest_cycles) | set(latest_preds))
+        units: list[dict[str, Any]] = []
+        for uid in unit_ids:
+            pred = latest_preds.get(uid)
+            cyc = latest_cycles.get(uid)
+            if pred is not None:
+                pred_cycle, pred_rul, pred_risk = pred
+                units.append(
+                    {
+                        "unit_id": uid,
+                        "cycle": max(pred_cycle, cyc) if cyc is not None else pred_cycle,
+                        "status": pred_risk,
+                        "rul_pred": pred_rul,
+                    }
+                )
+            else:
+                units.append(
+                    {
+                        "unit_id": uid,
+                        "cycle": cyc or 0,
+                        "status": "WARMING_UP",
+                        "rul_pred": None,
+                    }
+                )
+        return units
+
+    def _unit_exists_for_run(self, unit_id: int, run_id: str | None) -> bool:
+        if self._get_pg_engine(unit_id) is not None:
+            return True
+        if run_id is None:
+            return False
+        flux = (
+            f'from(bucket: "{self._settings.influx_bucket}")'
+            f" |> range(start: -30d)"
+            f' |> filter(fn: (r) => (r._measurement == "sensor_reading" or r._measurement == "rul_prediction")'
+            f' and r.run_id == "{run_id}" and r.unit_id == "{unit_id}" and r._field == "cycle")'
+            f" |> group()"
+            f" |> limit(n: 1)"
+        )
+        return any(len(t.records) > 0 for t in self._query_flux(flux))
+
+    def get_unit_readings(
+        self,
+        unit_id: int,
+        *,
+        run_id: UUID | None = None,
+        sensors: list[str] | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        resolved_run_id = str(run_id) if run_id is not None else self._resolve_latest_run_id(unit_id=unit_id)
+        if not self._unit_exists_for_run(unit_id, resolved_run_id):
+            raise HTTPException(status_code=404, detail=f"Unit {unit_id} not found.")
+        if resolved_run_id is None:
+            return []
+
+        field_filter = ""
+        if sensors:
+            allowed = ["cycle", *sensors]
+            clauses = " or ".join(f'r._field == "{f}"' for f in allowed)
+            field_filter = f" and ({clauses})"
+
+        reading_flux = (
+            f'from(bucket: "{self._settings.influx_bucket}")'
+            f" |> range(start: -30d)"
+            f' |> filter(fn: (r) => r._measurement == "sensor_reading"'
+            f' and r.run_id == "{resolved_run_id}" and r.unit_id == "{unit_id}"{field_filter})'
+            f' |> pivot(rowKey: ["_time", "run_id", "unit_id"],'
+            f' columnKey: ["_field"], valueColumn: "_value")'
+            f" |> group()"
+            f' |> sort(columns: ["cycle"], desc: true)'
+            f" |> limit(n: {limit})"
+            f' |> sort(columns: ["cycle"], desc: false)'
+        )
+        readings: list[dict[str, Any]] = []
+        for table in self._query_flux(reading_flux):
+            for rec in table.records:
+                values: dict[str, float] = {}
+                for k, v in rec.values.items():
+                    if VALID_SENSOR_RE.match(k) and v is not None:
+                        values[k] = float(v)
+                readings.append(
+                    {
+                        "cycle": int(rec.values["cycle"]),
+                        "values": values,
+                    }
+                )
+        return readings
+
+    def get_unit_predictions(
+        self,
+        unit_id: int,
+        *,
+        run_id: UUID | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        resolved_run_id = str(run_id) if run_id is not None else self._resolve_latest_run_id(unit_id=unit_id)
+        if not self._unit_exists_for_run(unit_id, resolved_run_id):
+            raise HTTPException(status_code=404, detail=f"Unit {unit_id} not found.")
+        if resolved_run_id is None:
+            return []
+
+        pred_flux = (
+            f'from(bucket: "{self._settings.influx_bucket}")'
+            f" |> range(start: -30d)"
+            f' |> filter(fn: (r) => r._measurement == "rul_prediction"'
+            f' and r.run_id == "{resolved_run_id}" and r.unit_id == "{unit_id}")'
+            f' |> pivot(rowKey: ["_time", "run_id", "unit_id", "risk_level", "model_version"],'
+            f' columnKey: ["_field"], valueColumn: "_value")'
+            f" |> group()"
+            f' |> sort(columns: ["cycle"], desc: true)'
+            f" |> limit(n: {limit})"
+            f' |> sort(columns: ["cycle"], desc: false)'
+        )
+        predictions: list[dict[str, Any]] = []
+        for table in self._query_flux(pred_flux):
+            for rec in table.records:
+                predictions.append(
+                    {
+                        "cycle": int(rec.values["cycle"]),
+                        "rul_pred": float(rec.values["predicted_rul"]),
+                        "risk_level": str(rec.values.get("risk_level", "NORMAL")),
+                    }
+                )
+        return predictions
+
+    def get_stats(self, *, run_id: UUID | None = None) -> dict[str, Any]:
+        resolved_run_id = str(run_id) if run_id is not None else self._resolve_latest_run_id()
+
+        def _query_p95(field: str) -> float | None:
+            if resolved_run_id is None:
+                return None
+            flux = (
+                f'from(bucket: "{self._settings.influx_bucket}")'
+                f" |> range(start: -30d)"
+                f' |> filter(fn: (r) => r._measurement == "rul_prediction"'
+                f' and r.run_id == "{resolved_run_id}" and r._field == "{field}")'
+                f" |> group()"
+                f' |> quantile(column: "_value", q: 0.95, method: "exact_mean")'
+            )
+            for table in self._query_flux(flux):
+                for rec in table.records:
+                    val = rec.get_value()
+                    if val is not None:
+                        return float(val)
+            return None
+
+        rejected_flux = (
+            f'from(bucket: "{self._settings.influx_bucket}")'
+            f" |> range(start: -1h)"
+            f' |> filter(fn: (r) => r._measurement == "ingest_rejected")'
+            f" |> group()"
+            f" |> count()"
+        )
+        rejected_count = 0
+        for table in self._query_flux(rejected_flux):
+            for rec in table.records:
+                val = rec.get_value()
+                if val is not None:
+                    rejected_count += int(val)
+
+        return {
+            "p95_inference_ms": _query_p95("inference_ms"),
+            "p95_e2e_ms": _query_p95("e2e_ms"),
+            "rejected_last_hour": rejected_count,
+        }
+
     # -- SSE cursor poll ----------------------------------------------------
 
     def poll_predictions_since(
@@ -551,6 +785,86 @@ class TelemetryRepository:
                     }
                 )
         return events
+
+    def poll_warming_readings_since(
+        self,
+        since: datetime,
+        *,
+        run_id: UUID | None = None,
+        unit_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return recent warming-up cycles (< 30) from sensor_reading for SSE unit_update."""
+        since_utc = since if since.tzinfo is not None else since.replace(tzinfo=timezone.utc)
+        start_iso = since_utc.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+        filters = ['r._measurement == "sensor_reading"', 'r._field == "cycle"']
+        if run_id is not None:
+            filters.append(f'r.run_id == "{run_id}"')
+        if unit_id is not None:
+            filters.append(f'r.unit_id == "{unit_id}"')
+
+        flux = (
+            f'from(bucket: "{self._settings.influx_bucket}")'
+            f" |> range(start: time(v: \"{start_iso}\"))"
+            f' |> filter(fn: (r) => {" and ".join(filters)} and r._value < 30)'
+            f" |> group()"
+            f' |> sort(columns: ["_time"], desc: false)'
+        )
+        tables = self._query_flux(flux)
+        events: list[dict[str, Any]] = []
+        for table in tables:
+            for rec in table.records:
+                events.append(
+                    {
+                        "run_id": str(rec.values["run_id"]),
+                        "unit_id": int(rec.values["unit_id"]),
+                        "cycle": int(rec.get_value()),
+                        "status": "WARMING_UP",
+                        "rul_pred": None,
+                        "_time": rec.get_time(),
+                    }
+                )
+        return events
+
+    def poll_alerts_since(
+        self,
+        since: datetime,
+        *,
+        run_id: UUID | None = None,
+        unit_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return alerts created or updated at/after ``since`` for SSE alert events."""
+        sa_engine = self._require_pg()
+        since_utc = since if since.tzinfo is not None else since.replace(tzinfo=timezone.utc)
+        try:
+            with Session(sa_engine) as db:
+                stmt = select(Alert).where(Alert.updated_at >= since_utc)
+                if run_id is not None:
+                    stmt = stmt.where(Alert.run_id == run_id)
+                if unit_id is not None:
+                    stmt = stmt.where(Alert.unit_id == unit_id)
+                stmt = stmt.order_by(Alert.updated_at.asc(), Alert.id.asc())
+                rows = db.scalars(stmt).all()
+                return [
+                    {
+                        "id": a.id,
+                        "run_id": str(a.run_id),
+                        "unit_id": a.unit_id,
+                        "level": a.level,
+                        "first_cycle": a.first_cycle,
+                        "last_cycle": a.last_cycle,
+                        "rul_at_open": a.rul_at_open,
+                        "latest_rul": a.latest_rul,
+                        "model_version_id": a.model_version_id,
+                        "created_at": _iso(a.created_at),
+                        "updated_at": _iso(a.updated_at),
+                        "_updated_at": a.updated_at,
+                    }
+                    for a in rows
+                ]
+        except SQLAlchemyError as exc:
+            logger.error("Failed to poll alerts: %s", exc)
+            raise HTTPException(status_code=503, detail="PostgreSQL unavailable.") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -688,6 +1002,59 @@ def create_app(
             )
         )
 
+    # -- PRD Dashboard Endpoints --------------------------------------------
+
+    @app.get("/api/runs", response_model=ApiResponse)
+    def list_runs(repository: TelemetryRepository = Depends(get_repo)) -> dict[str, Any]:
+        return ok_response(repository.list_runs())
+
+    @app.get("/api/units", response_model=ApiResponse)
+    def list_units(
+        run_id: UUID | None = Query(default=None),
+        repository: TelemetryRepository = Depends(get_repo),
+    ) -> dict[str, Any]:
+        return ok_response(repository.list_units(run_id=run_id))
+
+    @app.get("/api/units/{unit_id}/readings", response_model=ApiResponse)
+    def unit_readings(
+        unit_id: int = FastAPIPath(..., ge=1),
+        run_id: UUID | None = Query(default=None),
+        sensors: str | None = Query(default=None),
+        limit: int = Query(default=200, ge=1, le=1000),
+        repository: TelemetryRepository = Depends(get_repo),
+    ) -> dict[str, Any]:
+        parsed_sensors = _parse_sensor_filter(sensors)
+        return ok_response(
+            repository.get_unit_readings(
+                unit_id,
+                run_id=run_id,
+                sensors=parsed_sensors,
+                limit=limit,
+            )
+        )
+
+    @app.get("/api/units/{unit_id}/predictions", response_model=ApiResponse)
+    def unit_predictions(
+        unit_id: int = FastAPIPath(..., ge=1),
+        run_id: UUID | None = Query(default=None),
+        limit: int = Query(default=200, ge=1, le=1000),
+        repository: TelemetryRepository = Depends(get_repo),
+    ) -> dict[str, Any]:
+        return ok_response(
+            repository.get_unit_predictions(
+                unit_id,
+                run_id=run_id,
+                limit=limit,
+            )
+        )
+
+    @app.get("/api/stats", response_model=ApiResponse)
+    def system_stats(
+        run_id: UUID | None = Query(default=None),
+        repository: TelemetryRepository = Depends(get_repo),
+    ) -> dict[str, Any]:
+        return ok_response(repository.get_stats(run_id=run_id))
+
     @app.get("/api/stream")
     async def stream_predictions(
         request: Request,
@@ -696,17 +1063,64 @@ def create_app(
         repository: TelemetryRepository = Depends(get_repo),
     ) -> StreamingResponse:
         poll_interval = max(0.05, repository.poll_interval_s)
+        poll_warming = getattr(repository, "poll_warming_readings_since", None)
+        poll_alerts = getattr(repository, "poll_alerts_since", None)
 
         async def event_generator() -> AsyncIterator[str]:
-            cursor = datetime.now(timezone.utc) - timedelta(seconds=poll_interval)
-            seen_keys: set[tuple[str, int, int]] = set()
+            now_start = datetime.now(timezone.utc) - timedelta(seconds=poll_interval)
+            pred_cursor = now_start
+            warming_cursor = now_start
+            alert_cursor = now_start
+            seen_preds: set[tuple[str, int, int]] = set()
+            seen_warming: set[tuple[str, int, int]] = set()
+            seen_alerts: dict[int, str] = {}
 
             try:
                 while not await request.is_disconnected():
+                    emitted = False
+
+                    # 1. Poll warming-up cycles (< 30) for live unit_update
+                    if callable(poll_warming):
+                        try:
+                            warm_records = await asyncio.to_thread(
+                                poll_warming,
+                                warming_cursor,
+                                run_id=run_id,
+                                unit_id=unit_id,
+                            )
+                            max_warm_time = warming_cursor
+                            for wrec in warm_records:
+                                wtime = wrec.pop("_time", None)
+                                wkey = (wrec["run_id"], wrec["unit_id"], wrec["cycle"])
+                                if wkey in seen_warming:
+                                    continue
+                                seen_warming.add(wkey)
+                                if len(seen_warming) > 10_000:
+                                    seen_warming.clear()
+                                    seen_warming.add(wkey)
+                                if isinstance(wtime, datetime):
+                                    if wtime.tzinfo is None:
+                                        wtime = wtime.replace(tzinfo=timezone.utc)
+                                    if wtime > max_warm_time:
+                                        max_warm_time = wtime
+                                unit_payload = {
+                                    "unit_id": wrec["unit_id"],
+                                    "cycle": wrec["cycle"],
+                                    "status": "WARMING_UP",
+                                    "rul_pred": None,
+                                }
+                                yield f"event: unit_update\ndata: {json.dumps(unit_payload)}\n\n"
+                                emitted = True
+                            warming_cursor = max_warm_time
+                        except HTTPException as exc:
+                            payload = json.dumps({"code": "STREAM_POLL_ERROR", "message": exc.detail})
+                            yield f"event: error\ndata: {payload}\n\n"
+
+                    # 2. Poll rul_prediction -> emit prediction + unit_update
                     try:
                         records = await asyncio.to_thread(
                             repository.poll_predictions_since,
-                            cursor,
+                            pred_cursor,
                             run_id=run_id,
                             unit_id=unit_id,
                         )
@@ -716,29 +1130,65 @@ def create_app(
                         await asyncio.sleep(poll_interval)
                         continue
 
-                    emitted = False
-                    max_time = cursor
+                    max_pred_time = pred_cursor
                     for rec in records:
                         rec_time = rec.pop("_time", None)
                         key = (rec["run_id"], rec["unit_id"], rec["cycle"])
-                        if key in seen_keys:
+                        if key in seen_preds:
                             continue
-                        seen_keys.add(key)
-                        if len(seen_keys) > 10_000:
-                            seen_keys.clear()
-                            seen_keys.add(key)
+                        seen_preds.add(key)
+                        if len(seen_preds) > 10_000:
+                            seen_preds.clear()
+                            seen_preds.add(key)
                         if isinstance(rec_time, datetime):
                             if rec_time.tzinfo is None:
                                 rec_time = rec_time.replace(tzinfo=timezone.utc)
-                            if rec_time > max_time:
-                                max_time = rec_time
+                            if rec_time > max_pred_time:
+                                max_pred_time = rec_time
 
                         yield f"event: prediction\ndata: {json.dumps(rec)}\n\n"
+                        unit_payload = {
+                            "unit_id": rec["unit_id"],
+                            "cycle": rec["cycle"],
+                            "status": rec["risk_level"],
+                            "rul_pred": rec["predicted_rul"],
+                        }
+                        yield f"event: unit_update\ndata: {json.dumps(unit_payload)}\n\n"
                         emitted = True
 
-                    if emitted:
-                        cursor = max_time
-                    else:
+                    if max_pred_time > pred_cursor:
+                        pred_cursor = max_pred_time
+
+                    # 3. Poll PostgreSQL alerts -> emit alert upserts
+                    if callable(poll_alerts):
+                        try:
+                            alert_records = await asyncio.to_thread(
+                                poll_alerts,
+                                alert_cursor,
+                                run_id=run_id,
+                                unit_id=unit_id,
+                            )
+                            max_alert_time = alert_cursor
+                            for arec in alert_records:
+                                atime = arec.pop("_updated_at", None)
+                                aid = int(arec["id"])
+                                stamp = str(arec.get("updated_at", ""))
+                                if seen_alerts.get(aid) == stamp:
+                                    continue
+                                seen_alerts[aid] = stamp
+                                if isinstance(atime, datetime):
+                                    if atime.tzinfo is None:
+                                        atime = atime.replace(tzinfo=timezone.utc)
+                                    if atime > max_alert_time:
+                                        max_alert_time = atime
+                                yield f"event: alert\ndata: {json.dumps(arec)}\n\n"
+                                emitted = True
+                            alert_cursor = max_alert_time
+                        except HTTPException as exc:
+                            payload = json.dumps({"code": "STREAM_POLL_ERROR", "message": exc.detail})
+                            yield f"event: error\ndata: {payload}\n\n"
+
+                    if not emitted:
                         yield ": keepalive\n\n"
 
                     await asyncio.sleep(poll_interval)

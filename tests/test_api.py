@@ -199,6 +199,87 @@ class _FakeRepository:
             "alerts": base["alerts"],
         }
 
+    def list_runs(self) -> list[dict[str, str]]:
+        return [
+            {"run_id": RUN_B, "started_at": "2026-12-26T06:10:00+00:00"},
+            {"run_id": RUN_A, "started_at": "2026-12-26T06:00:00+00:00"},
+        ]
+
+    def list_units(self, *, run_id: UUID | None = None) -> list[dict[str, Any]]:
+        engines = self.list_engines(run_id=run_id)
+        return [
+            {
+                "unit_id": e["unit_id"],
+                "cycle": e["cycle"],
+                "status": e["status"],
+                "rul_pred": e["predicted_rul"],
+            }
+            for e in engines
+        ]
+
+    def get_unit_readings(
+        self,
+        unit_id: int,
+        *,
+        run_id: UUID | None = None,
+        sensors: list[str] | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        if unit_id == 1:
+            return [{"cycle": 18, "values": {"s_4": 1400.1, "s_11": 47.2}}]
+        hist = self.get_engine_history(unit_id, run_id=run_id, limit=limit, sensors=sensors)
+        return [{"cycle": r["cycle"], "values": r["sensors"]} for r in hist["readings"]]
+
+    def get_unit_predictions(
+        self,
+        unit_id: int,
+        *,
+        run_id: UUID | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        if unit_id == 1:
+            # Warming up unit exists -> returns empty list, not 404
+            return []
+        hist = self.get_engine_history(unit_id, run_id=run_id, limit=limit)
+        return [
+            {
+                "cycle": p["cycle"],
+                "rul_pred": p["predicted_rul"],
+                "risk_level": p["risk_level"],
+            }
+            for p in hist["predictions"]
+        ]
+
+    def get_stats(self, *, run_id: UUID | None = None) -> dict[str, Any]:
+        del run_id
+        return {
+            "p95_inference_ms": 0.14,
+            "p95_e2e_ms": 4.2,
+            "rejected_last_hour": 1,
+        }
+
+    def poll_warming_readings_since(
+        self,
+        since: datetime,
+        *,
+        run_id: UUID | None = None,
+        unit_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        del since, run_id, unit_id
+        if self.stream_polls == 0:
+            t_now = datetime(2026, 12, 26, 6, 0, 50, tzinfo=timezone.utc)
+            return [
+                {
+                    "run_id": RUN_A,
+                    "unit_id": 1,
+                    "cycle": 19,
+                    "status": "WARMING_UP",
+                    "rul_pred": None,
+                    "_time": t_now,
+                }
+            ]
+        return []
+
     def poll_predictions_since(
         self,
         since: datetime,
@@ -224,6 +305,23 @@ class _FakeRepository:
         # Poll 1: emit new prediction; Poll 2: return duplicate (must dedupe -> keepalive)
         if self.stream_polls in (1, 2):
             return [dict(sample_event)]
+        return []
+
+    def poll_alerts_since(
+        self,
+        since: datetime,
+        *,
+        run_id: UUID | None = None,
+        unit_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        del since, run_id, unit_id
+        if self.stream_polls in (1, 2):
+            return [
+                {
+                    **self._alerts[0],
+                    "_updated_at": datetime(2026, 12, 26, 6, 1, 1, tzinfo=timezone.utc),
+                }
+            ]
         return []
 
 
@@ -349,25 +447,94 @@ def test_stream_emits_prediction_deduplicates_and_keepalive() -> None:
             assert "text/event-stream" in resp.headers["content-type"]
             assert resp.headers.get("x-accel-buffering") == "no"
 
-            events: list[str] = []
-            data_lines: list[dict[str, Any]] = []
+            events: list[tuple[str, dict[str, Any]]] = []
+            current_event = ""
             keepalives = 0
 
             for line in resp.iter_lines():
                 if line.startswith("event: "):
-                    events.append(line.removeprefix("event: "))
+                    current_event = line.removeprefix("event: ")
                 elif line.startswith("data: "):
-                    data_lines.append(json.loads(line.removeprefix("data: ")))
+                    events.append((current_event, json.loads(line.removeprefix("data: "))))
                 elif line == ": keepalive":
                     keepalives += 1
                     break
 
-            assert events == ["prediction"]
-            assert len(data_lines) == 1
-            assert data_lines[0]["unit_id"] == 3
-            assert data_lines[0]["cycle"] == 126
-            assert data_lines[0]["predicted_rul"] == pytest.approx(40.5)
+            event_names = [name for name, _ in events]
+            assert event_names == ["unit_update", "prediction", "unit_update", "alert"]
+            # First unit_update is warming up unit 1
+            assert events[0][1] == {
+                "unit_id": 1,
+                "cycle": 19,
+                "status": "WARMING_UP",
+                "rul_pred": None,
+            }
+            # Prediction & predicted unit_update for unit 3
+            assert events[1][1]["unit_id"] == 3
+            assert events[1][1]["predicted_rul"] == pytest.approx(40.5)
+            assert events[2][1] == {
+                "unit_id": 3,
+                "cycle": 126,
+                "status": "WARNING",
+                "rul_pred": pytest.approx(40.5),
+            }
+            # Alert event for unit 3 (and deduplicated on poll 2 -> keepalive)
+            assert events[3][1]["id"] == 1
+            assert events[3][1]["level"] == "WARNING"
             assert keepalives == 1
+
+
+def test_prd_dashboard_endpoints() -> None:
+    client, _ = _make_client()
+    with client:
+        # GET /api/runs
+        runs_resp = client.get("/api/runs")
+        assert runs_resp.status_code == 200
+        runs = runs_resp.json()["data"]
+        assert [r["run_id"] for r in runs] == [RUN_B, RUN_A]
+
+        # GET /api/units
+        units_resp = client.get("/api/units", params={"run_id": RUN_A})
+        assert units_resp.status_code == 200
+        units = units_resp.json()["data"]
+        assert units == [
+            {"unit_id": 1, "cycle": 18, "status": "WARMING_UP", "rul_pred": None},
+            {"unit_id": 3, "cycle": 126, "status": "WARNING", "rul_pred": 40.5},
+        ]
+
+        # GET /api/units/{unit_id}/readings
+        readings_resp = client.get(
+            "/api/units/3/readings",
+            params={"run_id": RUN_A, "sensors": "s_2,s_11", "limit": 50},
+        )
+        assert readings_resp.status_code == 200
+        readings = readings_resp.json()["data"]
+        assert len(readings) == 2
+        assert set(readings[0]["values"].keys()) == {"s_2", "s_11"}
+        assert client.get("/api/units/99999/readings").status_code == 404
+
+        # GET /api/units/{unit_id}/predictions (warming up returns [], unknown returns 404)
+        warm_preds = client.get("/api/units/1/predictions", params={"run_id": RUN_A})
+        assert warm_preds.status_code == 200
+        assert warm_preds.json()["data"] == []
+
+        u3_preds = client.get("/api/units/3/predictions", params={"run_id": RUN_A})
+        assert u3_preds.status_code == 200
+        assert u3_preds.json()["data"][-1] == {
+            "cycle": 126,
+            "rul_pred": 40.5,
+            "risk_level": "WARNING",
+        }
+        assert client.get("/api/units/99999/predictions").status_code == 404
+
+        # GET /api/stats
+        stats_resp = client.get("/api/stats", params={"run_id": RUN_A})
+        assert stats_resp.status_code == 200
+        assert stats_resp.json()["data"] == {
+            "p95_inference_ms": 0.14,
+            "p95_e2e_ms": 4.2,
+            "rejected_last_hour": 1,
+        }
 
 
 def test_api_is_read_only() -> None:
